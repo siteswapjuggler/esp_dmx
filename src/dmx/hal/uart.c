@@ -13,7 +13,9 @@
 #include "esp_private/esp_clk.h"
 #include "esp_private/periph_ctrl.h"
 #include "esp_timer.h"
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 2, 0)
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+#include "hal/uart_periph.h"
+#elif ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 2, 0)
 #include "soc/uart_periph.h"
 #endif
 #else
@@ -35,6 +37,66 @@ static struct dmx_uart_t {
     {.num = 2, .dev = UART_LL_GET_HW(2)},
 #endif
 };
+
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+// The periph_module functions do not support every UART since ESP-IDF v6.0
+static void dmx_uart_module_enable(dmx_port_t dmx_num) {
+#if SOC_UART_LP_NUM > 0
+  if (dmx_num >= SOC_UART_HP_NUM) {
+    const int lp_num = dmx_num - SOC_UART_HP_NUM;
+    PERIPH_RCC_ATOMIC() { lp_uart_ll_enable_bus_clock(lp_num, true); }
+    lp_uart_ll_sclk_enable(lp_num);
+    return;
+  }
+#endif
+  PERIPH_RCC_ATOMIC() { uart_ll_enable_bus_clock(dmx_num, true); }
+  uart_ll_sclk_enable(dmx_uart_context[dmx_num].dev);
+}
+
+static void dmx_uart_module_reset(dmx_port_t dmx_num) {
+#if SOC_UART_LP_NUM > 0
+  if (dmx_num >= SOC_UART_HP_NUM) {
+    const int lp_num = dmx_num - SOC_UART_HP_NUM;
+    PERIPH_RCC_ATOMIC() { lp_uart_ll_reset_register(lp_num); }
+    return;
+  }
+#endif
+  PERIPH_RCC_ATOMIC() { uart_ll_reset_register(dmx_num); }
+}
+
+static void dmx_uart_module_disable(dmx_port_t dmx_num) {
+#if SOC_UART_LP_NUM > 0
+  if (dmx_num >= SOC_UART_HP_NUM) {
+    const int lp_num = dmx_num - SOC_UART_HP_NUM;
+    PERIPH_RCC_ATOMIC() { lp_uart_ll_enable_bus_clock(lp_num, false); }
+    return;
+  }
+#endif
+  PERIPH_RCC_ATOMIC() { uart_ll_enable_bus_clock(dmx_num, false); }
+}
+#else
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
+// The module field was removed from uart_signal_conn_t during ESP-IDF v5.3
+static const periph_module_t dmx_uart_module[DMX_NUM_MAX] = {
+    PERIPH_UART0_MODULE,
+    PERIPH_UART1_MODULE,
+#if SOC_UART_HP_NUM > 2
+    PERIPH_UART2_MODULE,
+#elif SOC_UART_NUM > 2
+    PERIPH_LP_UART0_MODULE,
+#endif
+};
+#define DMX_UART_MODULE(dmx_num) (dmx_uart_module[dmx_num])
+#else
+#define DMX_UART_MODULE(dmx_num) (uart_periph_signal[dmx_num].module)
+#endif
+#define dmx_uart_module_enable(dmx_num) \
+  periph_module_enable(DMX_UART_MODULE(dmx_num))
+#define dmx_uart_module_reset(dmx_num) \
+  periph_module_reset(DMX_UART_MODULE(dmx_num))
+#define dmx_uart_module_disable(dmx_num) \
+  periph_module_disable(DMX_UART_MODULE(dmx_num))
+#endif
 
 enum {
   RDM_TYPE_IS_NOT_RDM = 0,  // The packet is not RDM.
@@ -389,15 +451,15 @@ static void DMX_ISR_ATTR dmx_uart_isr(void *arg) {
 bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
   struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
 
-  periph_module_enable(uart_periph_signal[dmx_num].module);
+  dmx_uart_module_enable(dmx_num);
   if (dmx_num != 0) {  // Default UART port for console
 #if SOC_UART_REQUIRE_CORE_RESET
     // ESP32C3 workaround to prevent UART outputting garbage data
     uart_ll_set_reset_core(uart->dev, true);
-    periph_module_reset(uart_periph_signal[dmx_num].module);
+    dmx_uart_module_reset(dmx_num);
     uart_ll_set_reset_core(uart->dev, false);
 #else
-    periph_module_reset(uart_periph_signal[dmx_num].module);
+    dmx_uart_module_reset(dmx_num);
 #endif
   }
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
@@ -443,7 +505,7 @@ bool dmx_uart_init(dmx_port_t dmx_num, void *isr_context, int isr_flags) {
 void dmx_uart_deinit(dmx_port_t dmx_num) {
   struct dmx_uart_t *uart = &dmx_uart_context[dmx_num];
   if (uart->num != 0) {  // Default UART port for console
-    periph_module_disable(uart_periph_signal[uart->num].module);
+    dmx_uart_module_disable(uart->num);
   }
 }
 

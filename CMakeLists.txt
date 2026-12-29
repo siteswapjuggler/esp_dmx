@@ -1,3 +1,10 @@
+# The driver component does not provide these drivers since ESP-IDF v6.0
+if(IDF_VERSION_MAJOR GREATER_EQUAL 6)
+  set(DMX_DRIVER_REQUIRES esp_driver_gpio esp_driver_gptimer esp_driver_uart)
+else()
+  set(DMX_DRIVER_REQUIRES driver)
+endif()
+
 idf_component_register(
   SRCS 
        # DMX driver HAL
@@ -24,5 +31,5 @@ idf_component_register(
        "src/rdm/responder/dmx_setup.c" "src/rdm/responder/sensor_parameter.c"
        "src/rdm/responder/power_lamp.c" "src/rdm/responder/utils.c"
   INCLUDE_DIRS "src"
-  REQUIRES driver esp_timer esp_common esp_hw_support nvs_flash
+  REQUIRES ${DMX_DRIVER_REQUIRES} esp_timer esp_common esp_hw_support nvs_flash
 )   
