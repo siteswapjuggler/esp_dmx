@@ -162,6 +162,7 @@ size_t dmx_receive_num(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
     driver->dmx.progress = DMX_PROGRESS_STALE;
     driver->dmx.head = DMX_HEAD_WAITING_FOR_BREAK;
     driver->dmx.frame.ready = false;
+    driver->is_controller = false;  // No RDM response is expected
     dmx_uart_set_rts(dmx_num, 1);
     taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
   }
@@ -224,6 +225,7 @@ size_t dmx_receive_num(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
       if (timer_elapsed > timer_alarm) {
         // Return early if the time elapsed is greater than the timer alarm
         taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+        driver->is_controller = false;  // It is too late for the RDM response
         driver->task_waiting = NULL;
         taskEXIT_CRITICAL(DMX_SPINLOCK(dmx_num));
         xTaskNotifyStateClear(current_task_handle);  // Avoid race condition
@@ -268,6 +270,7 @@ size_t dmx_receive_num(dmx_port_t dmx_num, dmx_packet_t *packet, size_t size,
   int packet_size;
   int packet_sc;
   taskENTER_CRITICAL(DMX_SPINLOCK(dmx_num));
+  driver->is_controller = false;  // No RDM response is expected anymore
   if (driver->dmx.frame.ready) {
     driver->dmx.frame.ready = false;  // Prevent parsing old data
     packet_size = driver->dmx.frame.size;
